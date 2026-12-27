@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
+import { API_URL } from '../utils/imageUrl';
 
 const AddFood = ({ onFoodAdded }) => {
     const [name, setName] = useState('');
     const [images, setImages] = useState([]);
     const [previews, setPreviews] = useState([]);
+    const [isSubmitting, setIsSubmitting] = useState(false);
 
     // Cleanup object URLs to avoid memory leaks
     useEffect(() => {
@@ -32,8 +34,9 @@ const AddFood = ({ onFoodAdded }) => {
             formData.append('images', image);
         });
 
+        setIsSubmitting(true);
         try {
-            const response = await fetch(`${import.meta.env.VITE_API_URL}/api/foods`, {
+            const response = await fetch(`${API_URL}/api/foods`, {
                 method: 'POST',
                 headers: {
                     'x-admin-password': localStorage.getItem('adminPassword')
@@ -48,13 +51,15 @@ const AddFood = ({ onFoodAdded }) => {
                 onFoodAdded(); // callback to refresh list
                 // Form isn't keeping values, states are cleared
             } else {
-                const data = await response.json();
+                const data = await response.json().catch(() => ({}));
                 alert(`Failed to add food: ${data.message || data.error || 'Unknown error'}`);
                 console.error('Server Error:', data);
             }
         } catch (error) {
             console.error('Error adding food:', error);
             alert('Error adding food');
+        } finally {
+            setIsSubmitting(false);
         }
     };
 
@@ -90,7 +95,9 @@ const AddFood = ({ onFoodAdded }) => {
                     </div>
                 </div>
 
-                <button type="submit" className="primary" style={{ width: '100%' }}>Add</button>
+                <button type="submit" className="primary" style={{ width: '100%' }} disabled={isSubmitting}>
+                    {isSubmitting ? 'Uploading...' : 'Add'}
+                </button>
             </form>
         </div>
     );

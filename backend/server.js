@@ -58,14 +58,51 @@ const upload = multer({ storage: storage });
 // Middleware to check for Admin Password
 const checkAdmin = (req, res, next) => {
     const adminPassword = req.headers['x-admin-password'];
-    if (adminPassword === 'pointbreak') { // Simple check
+    const expectedPassword = process.env.password || 'pointbreak';
+    if (adminPassword === expectedPassword) {
         next();
     } else {
         res.status(403).json({ message: 'Forbidden: Incorrect Admin Password' });
     }
 };
 
+// Extract Cloudinary public_id from a secure_url so we can delete assets cleanly
+const extractCloudinaryPublicId = (imageUrl) => {
+    if (!imageUrl || !imageUrl.includes('res.cloudinary.com')) return null;
+    try {
+        const uploadMarker = '/upload/';
+        const uploadIndex = imageUrl.indexOf(uploadMarker);
+        if (uploadIndex === -1) return null;
+        let pathAfterUpload = imageUrl.slice(uploadIndex + uploadMarker.length);
+        // Strip optional version segment like v1712345678/
+        pathAfterUpload = pathAfterUpload.replace(/^v\d+\//, '');
+        // Strip file extension
+        return pathAfterUpload.replace(/\.[^/.]+$/, '');
+    } catch {
+        return null;
+    }
+};
+
+const destroyCloudinaryImage = async (imageUrl) => {
+    const publicId = extractCloudinaryPublicId(imageUrl);
+    if (!publicId || !cloudConfig.cloud_name) return;
+    try {
+        await cloudinary.uploader.destroy(publicId);
+    } catch (err) {
+        console.warn(`Cloudinary destroy failed for ${publicId}:`, err.message);
+    }
+};
+
 // Routes
+
+// Health check for Render & diagnostics
+app.get('/api/health', (req, res) => {
+    res.json({
+        status: 'ok',
+        cloudinaryConfigured: Boolean(cloudConfig.cloud_name && cloudConfig.api_key && cloudConfig.api_secret),
+        dbState: mongoose.connection.readyState
+    });
+});
 
 // GET: All foods
 app.get('/api/foods', async (req, res) => {
@@ -124,15 +161,61 @@ app.post('/api/foods/:id/images', checkAdmin, upload.array('images', 10), async 
     }
 });
 
+// PATCH: Like or unlike a food item
+app.patch('/api/foods/:id/like', async (req, res) => {
+    try {
+        const { action } = req.body || {};
+        const delta = action === 'unlike' ? -1 : 1;
+
+        const food = await Food.findById(req.params.id);
+        if (!food) return res.status(404).json({ message: 'Food not found' });
+
+        food.likes = Math.max(0, (food.likes || 0) + delta);
+        const savedFood = await food.save();
+        res.json(savedFood);
+    } catch (err) {
+        console.error('SERVER ERROR:', err);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// DELETE: Remove a single image from a food item
+app.delete('/api/foods/:id/images', checkAdmin, async (req, res) => {
+    try {
+        const { imageUrl } = req.body || {};
+        if (!imageUrl) {
+            return res.status(400).json({ message: 'imageUrl is required' });
+        }
+
+        const food = await Food.findById(req.params.id);
+        if (!food) return res.status(404).json({ message: 'Food not found' });
+
+        const imageIndex = food.images.indexOf(imageUrl);
+        if (imageIndex === -1) {
+            return res.status(404).json({ message: 'Image not found on this food item' });
+        }
+
+        food.images.splice(imageIndex, 1);
+        const savedFood = await food.save();
+
+        await destroyCloudinaryImage(imageUrl);
+
+        res.json(savedFood);
+    } catch (err) {
+        console.error('SERVER ERROR:', err);
+        res.status(500).json({ error: err.message });
+    }
+});
+
 // DELETE: Remove food
 app.delete('/api/foods/:id', checkAdmin, async (req, res) => {
     try {
         const food = await Food.findById(req.params.id);
         if (!food) return res.status(404).json({ message: 'Food not found' });
 
-        // Note: For production, we should delete from Cloudinary here using the public_id
-        // const publicId = getPublicIdFromUrl(food.images[i]);
-        // await cloudinary.uploader.destroy(publicId);
+        if (Array.isArray(food.images)) {
+            await Promise.all(food.images.map(destroyCloudinaryImage));
+        }
 
         await Food.findByIdAndDelete(req.params.id);
         res.json({ message: 'Food deleted' });
@@ -140,6 +223,15 @@ app.delete('/api/foods/:id', checkAdmin, async (req, res) => {
         console.error('SERVER ERROR:', err);
         res.status(500).json({ error: err.message });
     }
+});
+
+// Global error handler (including Multer / Cloudinary upload errors)
+app.use((err, req, res, next) => {
+    console.error('UNHANDLED ERROR:', err);
+    if (res.headersSent) return next(err);
+    res.status(err.status || 500).json({
+        message: err.message || 'Internal Server Error'
+    });
 });
 
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));

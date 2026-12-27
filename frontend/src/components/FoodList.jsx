@@ -1,13 +1,16 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
+import { API_URL, getImageUrl } from '../utils/imageUrl';
 
-const FoodList = ({ foods, onDelete, onView, onRefresh, readOnly }) => {
+const FoodList = ({ foods, onDelete, onView, onRefresh, onToggleLike, likedIds = [], readOnly }) => {
     const fileInputRefs = useRef({});
+    const [failedImages, setFailedImages] = useState({});
+    const [uploadingId, setUploadingId] = useState(null);
 
     const handleDelete = async (e, id) => {
         e.stopPropagation();
         if (window.confirm('Are you sure you want to remove this exquisite item?')) {
             try {
-                const response = await fetch(`${import.meta.env.VITE_API_URL}/api/foods/${id}`, {
+                const response = await fetch(`${API_URL}/api/foods/${id}`, {
                     method: 'DELETE',
                     headers: {
                         'x-admin-password': localStorage.getItem('adminPassword')
@@ -38,8 +41,9 @@ const FoodList = ({ foods, onDelete, onView, onRefresh, readOnly }) => {
             formData.append('images', file);
         });
 
+        setUploadingId(id);
         try {
-            const response = await fetch(`${import.meta.env.VITE_API_URL}/api/foods/${id}/images`, {
+            const response = await fetch(`${API_URL}/api/foods/${id}/images`, {
                 method: 'POST',
                 headers: {
                     'x-admin-password': localStorage.getItem('adminPassword')
@@ -49,17 +53,18 @@ const FoodList = ({ foods, onDelete, onView, onRefresh, readOnly }) => {
 
             if (response.ok) {
                 alert('Photos added successfully! ✨');
-                onRefresh(); // Refresh list to update badge
+                onRefresh();
             } else {
-                alert('Failed to upload photos.');
+                const data = await response.json().catch(() => ({}));
+                alert(`Failed to upload photos: ${data.message || data.error || 'Unknown error'}`);
             }
         } catch (error) {
             console.error('Error uploading:', error);
             alert('Error uploading photos.');
+        } finally {
+            setUploadingId(null);
+            e.target.value = null;
         }
-
-        // Reset input
-        e.target.value = null;
     };
 
     const formatDate = (dateString) => {
@@ -79,63 +84,88 @@ const FoodList = ({ foods, onDelete, onView, onRefresh, readOnly }) => {
                 </p>
             ) : (
                 <div className="food-grid">
-                    {foods.map((food) => (
-                        <div key={food._id} className="food-card">
-                            <div className="card-image-container" onClick={() => onView(food)}>
-                                {food.images && food.images.length > 0 ? (
-                                    <img
-                                        src={food.images[0]}
-                                        alt={food.name}
-                                    />
-                                ) : (
-                                    <div style={{
-                                        width: '100%', height: '100%',
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                        color: '#555', background: '#111'
-                                    }}>
-                                        No Image
+                    {foods.map((food) => {
+                        const firstRawImage = food.images && food.images.length > 0 ? food.images[0] : '';
+                        const firstImageUrl = getImageUrl(firstRawImage);
+                        const imageKey = `${food._id}-${firstImageUrl}`;
+                        const hasValidImage = Boolean(firstImageUrl) && !failedImages[imageKey];
+                        const isLiked = likedIds.includes(food._id);
+
+                        return (
+                            <div key={food._id} className="food-card">
+                                <div className="card-image-container" onClick={() => onView(food)}>
+                                    {hasValidImage ? (
+                                        <img
+                                            src={firstImageUrl}
+                                            alt={food.name}
+                                            onError={() =>
+                                                setFailedImages((prev) => ({ ...prev, [imageKey]: true }))
+                                            }
+                                        />
+                                    ) : (
+                                        <div className="image-fallback">
+                                            {firstImageUrl ? 'Image Unavailable' : 'No Image'}
+                                        </div>
+                                    )}
+
+                                    {food.images && food.images.length > 1 && (
+                                        <div className="image-count-badge">+{food.images.length - 1}</div>
+                                    )}
+                                </div>
+
+                                <div className="card-content">
+                                    <div className="card-header">
+                                        <h3>{food.name}</h3>
+                                        {onToggleLike && (
+                                            <button
+                                                type="button"
+                                                className={`like-btn ${isLiked ? 'liked' : ''}`}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    onToggleLike(food._id);
+                                                }}
+                                                title={isLiked ? 'Unlike dish' : 'Like dish'}
+                                            >
+                                                <span>{isLiked ? '❤️' : '🤍'}</span>
+                                                <span>{food.likes || 0}</span>
+                                            </button>
+                                        )}
                                     </div>
-                                )}
+                                    <div className="food-date">{formatDate(food.createdAt)}</div>
 
-                                {food.images && food.images.length > 1 && (
-                                    <div className="image-count-badge">+{food.images.length - 1}</div>
-                                )}
-                            </div>
-
-                            <div className="card-content">
-                                <div className="card-header">
-                                    <h3>{food.name}</h3>
-                                </div>
-                                <div className="food-date">{formatDate(food.createdAt)}</div>
-
-                                <div className="card-actions">
-                                    {!readOnly && (
-                                        <button className="secondary" onClick={(e) => handleAddPhotoClick(e, food._id)}>
-                                            Add Photo
+                                    <div className="card-actions">
+                                        {!readOnly && (
+                                            <button
+                                                className="secondary"
+                                                disabled={uploadingId === food._id}
+                                                onClick={(e) => handleAddPhotoClick(e, food._id)}
+                                            >
+                                                {uploadingId === food._id ? 'Uploading...' : 'Add Photo'}
+                                            </button>
+                                        )}
+                                        <button className="primary" onClick={() => onView(food)}>
+                                            Gallery
                                         </button>
-                                    )}
-                                    <button className="primary" onClick={() => onView(food)}>
-                                        Gallery
-                                    </button>
-                                    {!readOnly && (
-                                        <button className="danger" onClick={(e) => handleDelete(e, food._id)}>
-                                            Delete
-                                        </button>
-                                    )}
-                                </div>
+                                        {!readOnly && (
+                                            <button className="danger" onClick={(e) => handleDelete(e, food._id)}>
+                                                Delete
+                                            </button>
+                                        )}
+                                    </div>
 
-                                {/* Hidden File Input */}
-                                <input
-                                    type="file"
-                                    multiple
-                                    accept="image/*"
-                                    style={{ display: 'none' }}
-                                    ref={(el) => (fileInputRefs.current[food._id] = el)}
-                                    onChange={(e) => handleFileChange(e, food._id)}
-                                />
+                                    {/* Hidden File Input */}
+                                    <input
+                                        type="file"
+                                        multiple
+                                        accept="image/*"
+                                        style={{ display: 'none' }}
+                                        ref={(el) => (fileInputRefs.current[food._id] = el)}
+                                        onChange={(e) => handleFileChange(e, food._id)}
+                                    />
+                                </div>
                             </div>
-                        </div>
-                    ))}
+                        );
+                    })}
                 </div>
             )}
         </div>

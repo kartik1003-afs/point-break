@@ -18,6 +18,14 @@ function App() {
           <Route path="/admin" element={<AdminLogin />} />
           <Route path="/admin/dashboard" element={<AdminPanel />} />
         </Routes>
+
+        <footer className="app-footer">
+          <span className="footer-divider" aria-hidden="true" />
+          <p className="footer-credit">
+            Made with <span className="footer-heart" aria-label="love">♥</span> by{' '}
+            <span className="footer-author">Kartik</span>
+          </p>
+        </footer>
       </div>
     </Router>
   );

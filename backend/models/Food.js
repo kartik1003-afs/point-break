@@ -6,8 +6,13 @@ const foodSchema = new mongoose.Schema({
     required: true,
   },
   images: {
-    type: [String], // Array of filenames
+    type: [String], // Array of Cloudinary URLs or legacy filenames
     required: true,
+  },
+  likes: {
+    type: Number,
+    default: 0,
+    min: 0,
   },
   createdAt: {
     type: Date,
